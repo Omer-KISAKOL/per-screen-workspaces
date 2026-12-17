@@ -59,7 +59,7 @@ If you installed the original version from extensions.gnome.org, remove it first
 
 Check it loaded: `gnome-extensions info per-screen-workspaces@odin` should show `State: ACTIVE`.
 
-Update later: `git -C ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin pull`, then log out and back in.
+Update later: `git -C ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin pull && glib-compile-schemas ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas`, then log out and back in. Details: [INSTALL.md](INSTALL.md).
 
 Uninstall: `gnome-extensions disable per-screen-workspaces@odin && gnome-extensions uninstall per-screen-workspaces@odin`
 
