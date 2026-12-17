@@ -516,6 +516,9 @@ export default class PerScreenWorkspaces extends Extension {
             [this._wsm, this._wsm.connect('notify::n-workspaces', guard('n-workspaces', () => this._queueRelayout()))],
             [Main.layoutManager, Main.layoutManager.connect('monitors-changed', guard('monitors-changed', () => this._onMonitorsChanged()))],
             [this._settings, this._settings.connect('changed::panel-on-all-monitors', guard('build-ui', () => this._buildUi()))],
+            // 'captured-event' runs before GNOME's own Super+wheel handler
+            // (which listens to 'scroll-event' and would switch the real
+            // workspace), so we can take the event first.
             [global.stage, global.stage.connect('captured-event', guard('captured-event', (_s, e) => this._onStageEvent(e), Clutter.EVENT_PROPAGATE))],
         ];
 
@@ -858,15 +861,28 @@ export default class PerScreenWorkspaces extends Extension {
     // setting; a plain wheel (or any other modifier combination) is left to
     // the application.
     _onStageEvent(event) {
-        if (event.type() !== Clutter.EventType.SCROLL || Main.modalCount > 0)
+        if (event.type() !== Clutter.EventType.SCROLL)
+            return Clutter.EVENT_PROPAGATE;
+        if (Main.modalCount > 0)
             return Clutter.EVENT_PROPAGATE;
 
-        const want = SCROLL_MODIFIERS[this._settings.get_string('scroll-modifier')];
-        if (!want)
-            return Clutter.EVENT_PROPAGATE;
-        const mask = Clutter.ModifierType.SHIFT_MASK | Clutter.ModifierType.CONTROL_MASK |
-            Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.SUPER_MASK;
-        if ((event.get_state() & mask) !== want)
+        const state = event.get_state();
+        // Normalise: on GNOME 51 / Wayland Super is reported as MOD4_MASK
+        // (0x40), not SUPER_MASK. NumLock (MOD2), CapsLock and buttons are
+        // ignored.
+        let got = 0;
+        if (state & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK | Clutter.ModifierType.META_MASK))
+            got |= Clutter.ModifierType.SUPER_MASK;
+        if (state & Clutter.ModifierType.CONTROL_MASK)
+            got |= Clutter.ModifierType.CONTROL_MASK;
+        if (state & Clutter.ModifierType.MOD1_MASK)
+            got |= Clutter.ModifierType.MOD1_MASK;
+        if (state & Clutter.ModifierType.SHIFT_MASK)
+            got |= Clutter.ModifierType.SHIFT_MASK;
+
+        const modifier = this._settings.get_string('scroll-modifier');
+        const want = SCROLL_MODIFIERS[modifier];
+        if (!want || got !== want)
             return Clutter.EVENT_PROPAGATE;
 
         return this._onScroll(this._pointerMonitor(), event);
