@@ -38,6 +38,11 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 // Windows that open maximized get their own space after this delay (µs).
 const NEW_WINDOW_GRACE = 400 * 1000;
 const SCROLL_COOLDOWN_MS = 180;
+const SCROLL_MODIFIERS = {
+    'super': Clutter.ModifierType.SUPER_MASK,
+    'ctrl-alt': Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK,
+    'ctrl': Clutter.ModifierType.CONTROL_MASK,
+};
 const DRAG_THRESHOLD = 6;  // px before a press on a space becomes a drag
 
 const STAGE = 0;
@@ -511,6 +516,7 @@ export default class PerScreenWorkspaces extends Extension {
             [this._wsm, this._wsm.connect('notify::n-workspaces', guard('n-workspaces', () => this._queueRelayout()))],
             [Main.layoutManager, Main.layoutManager.connect('monitors-changed', guard('monitors-changed', () => this._onMonitorsChanged()))],
             [this._settings, this._settings.connect('changed::panel-on-all-monitors', guard('build-ui', () => this._buildUi()))],
+            [global.stage, global.stage.connect('captured-event', guard('captured-event', (_s, e) => this._onStageEvent(e), Clutter.EVENT_PROPAGATE))],
         ];
 
         this._keybindingsInstalled = true;
@@ -845,6 +851,25 @@ export default class PerScreenWorkspaces extends Extension {
             }
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // Mouse wheel + modifier anywhere on screen switches the space on the
+    // monitor under the pointer. The modifier is the 'scroll-modifier'
+    // setting; a plain wheel (or any other modifier combination) is left to
+    // the application.
+    _onStageEvent(event) {
+        if (event.type() !== Clutter.EventType.SCROLL || Main.modalCount > 0)
+            return Clutter.EVENT_PROPAGATE;
+
+        const want = SCROLL_MODIFIERS[this._settings.get_string('scroll-modifier')];
+        if (!want)
+            return Clutter.EVENT_PROPAGATE;
+        const mask = Clutter.ModifierType.SHIFT_MASK | Clutter.ModifierType.CONTROL_MASK |
+            Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.SUPER_MASK;
+        if ((event.get_state() & mask) !== want)
+            return Clutter.EVENT_PROPAGATE;
+
+        return this._onScroll(this._pointerMonitor(), event);
     }
 
     _onScroll(m, event) {

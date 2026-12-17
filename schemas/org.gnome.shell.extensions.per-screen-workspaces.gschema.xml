@@ -18,6 +18,16 @@
       <default>true</default>
       <summary>Show a top bar with spaces indicator and clock on every monitor</summary>
     </key>
+    <key name="scroll-modifier" type="s">
+      <choices>
+        <choice value="super"/>
+        <choice value="ctrl-alt"/>
+        <choice value="ctrl"/>
+        <choice value="none"/>
+      </choices>
+      <default>'super'</default>
+      <summary>Modifier held while using the mouse wheel anywhere to switch spaces on the monitor under the pointer ('none' disables it)</summary>
+    </key>
     <key name="debug-log" type="b">
       <default>false</default>
       <summary>Also log every space switch (verbose) to ~/.local/state/per-screen-workspaces/extension.log</summary>

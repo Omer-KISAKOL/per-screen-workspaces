@@ -60,6 +60,7 @@ gnome-extensions enable per-screen-workspaces@odin
 |---|---|
 | `Ctrl+Alt+Sol/Sağ`, `Super+PgUp/PgDn`, 3 parmak kaydırma | İmlecin olduğu monitörde alan değiştir |
 | `Super+Shift+PgUp/PgDn` | Pencereyi komşu alana taşı |
+| `Super` + fare tekerleği | İmlecin olduğu monitörde alan değiştir (ekranın her yerinde) |
 | `Ctrl+Alt+=` / `Ctrl+Alt+-` | İmlecin olduğu monitöre alan ekle / sil |
 
 ## 5. Ayarlar (isteğe bağlı)
@@ -69,6 +70,10 @@ S="gsettings --schemadir ~/.local/share/gnome-shell/extensions/per-screen-worksp
 
 # İkincil monitördeki üst barı kapat (göstergeler ana monitörün barında birleşir)
 $S panel-on-all-monitors false
+
+# Fare tekerleği kısayolu: super (varsayılan), ctrl-alt, ctrl veya none (kapalı)
+# Not: ctrl seçilirse tarayıcı/terminal zoom'u çalışmaz
+$S scroll-modifier 'ctrl-alt'
 
 # Detaylı log (~/.local/state/per-screen-workspaces/extension.log)
 $S debug-log true
