@@ -28,7 +28,8 @@ By default, GNOME has one active workspace shared by all screens: switching on o
   - `+`: add a space
 - Maximizing or fullscreening a window opens it in its own space right after the current one, like the macOS green button. Restoring or closing the window returns you to where you were.
 - Three-finger swipe, `Ctrl+Alt+Left/Right` and `Super+PgUp/PgDn` switch only the screen under the pointer.
-- `Super` + mouse wheel anywhere on screen switches the space on the monitor under the pointer (change with the `scroll-modifier` setting: `super`, `ctrl-alt`, `ctrl` or `none`).
+- Optional (off by default): a modifier + mouse wheel anywhere on screen switches the space on the monitor under the pointer. Enable it in the extension's settings window (Extensions app → Per-Screen Workspaces → Settings) or with `gsettings ... set org.gnome.shell.extensions.per-screen-workspaces scroll-modifier 'super'` (`super`, `ctrl-alt`, `ctrl`, `none`).
+- A settings window (Extensions app) for the wheel shortcut, top bars, default space count, maximize behaviour and logging.
 - `Ctrl+Alt+=` adds a space and `Ctrl+Alt+-` removes the current one.
 
 ## How it works
