@@ -1,0 +1,87 @@
+# Per-Screen Workspaces — Kurulum (GNOME 46–51, Wayland/X11)
+
+Her monitörün kendi çalışma alanlarına sahip olduğu, macOS Spaces benzeri GNOME eklentisi.
+Orijinal proje: https://github.com/slim8/per-screen-workspaces (GPL-2.0-or-later).
+Bu kopya GNOME 49–51 (Fedora 45 / GNOME 51.2) için uyumlu hâle getirilmiş ve geliştirilmiştir.
+
+## 1. Kurulum (zip ile, önerilen)
+
+`per-screen-workspaces@odin.shell-extension.zip` dosyasının olduğu klasörde:
+
+```bash
+gnome-extensions install --force per-screen-workspaces@odin.shell-extension.zip
+```
+
+Sonra **oturumu kapatıp yeniden açın** (Wayland'de zorunlu; X11'de `Alt+F2` → `r` → Enter da olur). Ardından:
+
+```bash
+gnome-extensions enable per-screen-workspaces@odin
+```
+
+Durum kontrolü (`State: ACTIVE` görmelisiniz, `ERROR` değil):
+
+```bash
+gnome-extensions info per-screen-workspaces@odin
+```
+
+## 2. Kurulum (kaynak koddan)
+
+```bash
+mkdir -p ~/.local/share/gnome-shell/extensions
+cp -r per-screen-workspaces@odin ~/.local/share/gnome-shell/extensions/
+glib-compile-schemas ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas
+# oturumu kapat/aç, sonra:
+gnome-extensions enable per-screen-workspaces@odin
+```
+
+`glib-compile-schemas` için Fedora'da `glib2-devel`, Ubuntu/Debian'da `libglib2.0-dev-bin` paketi gerekebilir.
+
+## 3. Önemli notlar
+
+- extensions.gnome.org'dan aynı eklentiyi (eski sürüm) kurduysanız önce kaldırın:
+  `gnome-extensions uninstall per-screen-workspaces@odin`
+- V-Shell gibi Overview/Dash'i değiştiren eklentilerle çakışabilir.
+- Eklenti açıkken GNOME'un `dynamic-workspaces`, `workspaces-only-on-primary` ve `num-workspaces` ayarlarını değiştirir; kapatınca eski değerlere döndürür.
+
+## 4. Kısayollar
+
+| Kısayol | İşlev |
+|---|---|
+| `Ctrl+Alt+Sol/Sağ`, `Super+PgUp/PgDn`, 3 parmak kaydırma | İmlecin olduğu monitörde alan değiştir |
+| `Super+Shift+PgUp/PgDn` | Pencereyi komşu alana taşı |
+| `Ctrl+Alt+=` / `Ctrl+Alt+-` | İmlecin olduğu monitöre alan ekle / sil |
+
+## 5. Ayarlar (isteğe bağlı)
+
+```bash
+S="gsettings --schemadir ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas set org.gnome.shell.extensions.per-screen-workspaces"
+
+# İkincil monitördeki üst barı kapat (göstergeler ana monitörün barında birleşir)
+$S panel-on-all-monitors false
+
+# Detaylı log (~/.local/state/per-screen-workspaces/extension.log)
+$S debug-log true
+```
+
+## 6. Sorun giderme
+
+```bash
+journalctl -f -o cat /usr/bin/gnome-shell
+tail -f ~/.local/state/per-screen-workspaces/extension.log
+```
+
+Ayarlar bozuk kalırsa GNOME varsayılanlarına dönmek için:
+
+```bash
+gnome-extensions disable per-screen-workspaces@odin
+gsettings reset org.gnome.mutter dynamic-workspaces
+gsettings reset org.gnome.mutter workspaces-only-on-primary
+gsettings reset org.gnome.desktop.wm.preferences num-workspaces
+```
+
+## 7. Kaldırma
+
+```bash
+gnome-extensions disable per-screen-workspaces@odin
+gnome-extensions uninstall per-screen-workspaces@odin
+```

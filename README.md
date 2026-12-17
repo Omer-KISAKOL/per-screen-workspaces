@@ -15,7 +15,7 @@ By default, GNOME has one active workspace shared by all screens: switching on o
 ### Add, remove and reorder spaces per screen
 ![Adding and removing spaces on one screen](media/spaces.gif)
 
-Install it from [extensions.gnome.org](https://extensions.gnome.org/extension/11718/per-screen-workspaces/).
+> This is a modified copy of [slim8/per-screen-workspaces](https://github.com/slim8/per-screen-workspaces) updated for GNOME Shell 49–51 (Wayland). See [INSTALL.md](INSTALL.md) for install steps (Turkish).
 
 ## Features
 
@@ -38,18 +38,30 @@ While enabled, the extension sets `dynamic-workspaces=false`, `workspaces-only-o
 
 ## Compatibility
 
-GNOME Shell 46.
+GNOME Shell 46–51 (Mutter 49+ removed `Meta.Window.get_maximized()`; a feature-detected compatibility layer handles both APIs). Developed and checked against GNOME Shell / Mutter 51.2 sources.
 
-## Install from source
+## Install
+
+From the release zip (recommended):
 
 ```sh
-git clone https://github.com/slim8/per-screen-workspaces.git \
-  ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin
-glib-compile-schemas ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas
-# log out and back in (Wayland), then:
+gnome-extensions install --force per-screen-workspaces@odin.shell-extension.zip
+# Wayland: log out and back in, then:
 gnome-extensions enable per-screen-workspaces@odin
 ```
 
+From source (this folder):
+
+```sh
+mkdir -p ~/.local/share/gnome-shell/extensions
+cp -r . ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin
+glib-compile-schemas ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas
+# log out and back in, then:
+gnome-extensions enable per-screen-workspaces@odin
+```
+
+Uninstall: `gnome-extensions disable per-screen-workspaces@odin && gnome-extensions uninstall per-screen-workspaces@odin`
+
 ## License
 
-GPL-2.0-or-later
+GPL-2.0-or-later. Original work by slim8; modified for GNOME 49–51.

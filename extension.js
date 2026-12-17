@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Per-Screen Workspaces — macOS-like "Spaces" per monitor for GNOME 46.
+// Per-Screen Workspaces — macOS-like "Spaces" per monitor for GNOME 46–51.
 //
 // Mutter has ONE active workspace shared by all monitors, so we fake it:
 //
@@ -29,6 +29,8 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
+import {WorkspacesView} from 'resource:///org/gnome/shell/ui/workspacesView.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -57,7 +59,24 @@ const MOVE_BINDINGS = {
 };
 const INDEX_BINDINGS = [1, 2, 3, 4];
 
-const isMaximized = w => w.get_maximized() === Meta.MaximizeFlags.BOTH;
+// ---- Mutter API compatibility ------------------------------------------------
+//
+// Mutter 49 removed Meta.Window.get_maximized() and dropped the flags argument
+// of maximize()/unmaximize(); per-direction control moved to
+// get_maximize_flags() / set_unmaximize_flags(). Feature-detect once instead
+// of parsing version strings.
+const WinProtoForCompat = Meta.Window.prototype;
+const HAS_IS_MAXIMIZED = typeof WinProtoForCompat.is_maximized === 'function';
+const HAS_SET_UNMAXIMIZE_FLAGS = typeof WinProtoForCompat.set_unmaximize_flags === 'function';
+
+// TRUE only when maximized in both directions (half-tiled windows are not).
+const isMaximized = HAS_IS_MAXIMIZED
+    ? w => w.is_maximized()
+    : w => w.get_maximized() === Meta.MaximizeFlags.BOTH;
+
+const unmaximizeBoth = HAS_SET_UNMAXIMIZE_FLAGS
+    ? w => w.set_unmaximize_flags(Meta.MaximizeFlags.BOTH)
+    : w => w.unmaximize(Meta.MaximizeFlags.BOTH);
 
 // ---- logging ---------------------------------------------------------------
 //
@@ -207,6 +226,12 @@ class SpacesIndicator extends St.BoxLayout {
                 });
             }
             item._pswpSpace = s;
+            // Overview: drop a window preview on a space to move it there.
+            item._delegate = {
+                handleDragOver: source => ext._canDropOnSpace(source, s)
+                    ? DND.DragMotionResult.MOVE_DROP : DND.DragMotionResult.CONTINUE,
+                acceptDrop: source => ext._dropOnSpace(source, m, s),
+            };
             if (s.id === cur)
                 item.add_style_class_name('pswp-active');
             item.connect('button-press-event', guard('indicator-press', (_a, event) => {
@@ -303,13 +328,25 @@ class SpacesIndicator extends St.BoxLayout {
     }
 });
 
-// Top-bar button holding the indicator on the primary monitor.
+// Top-bar button on the primary monitor. Holds the primary screen's spaces
+// and, when secondary screens have no bar of their own, theirs too (one
+// group per screen, ordered like the screens are arranged, left to right).
 const PrimaryButton = GObject.registerClass(
 class PrimaryButton extends PanelMenu.Button {
-    _init(indicator) {
+    _init(indicators) {
         super._init(0.5, 'Spaces', true);
-        this.add_child(indicator);
-        this.indicator = indicator;
+        const box = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER});
+        indicators.forEach((ind, i) => {
+            if (i > 0) {
+                box.add_child(new St.Widget({
+                    style_class: 'pswp-sep',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+            }
+            box.add_child(ind);
+        });
+        this.add_child(box);
+        this.indicators = indicators;
     }
 });
 
@@ -375,6 +412,16 @@ export default class PerScreenWorkspaces extends Extension {
             this._enable();
         } catch (e) {
             log.error('enable', e);
+            // GNOME does not call disable() after a failed enable(): roll back
+            // whatever was already set up (settings, patches, signals) so the
+            // session is not left half-modified.
+            try {
+                this._disable();
+            } catch (e2) {
+                log.error('enable-rollback', e2);
+            }
+            log.destroy();
+            log = null;
             throw e;
         }
     }
@@ -405,8 +452,16 @@ export default class PerScreenWorkspaces extends Extension {
         this._mutter = new Gio.Settings({schema_id: 'org.gnome.mutter'});
         this._wmPrefs = new Gio.Settings({schema_id: 'org.gnome.desktop.wm.preferences'});
 
+        this._signals = [];
         this._spaces = new Map();  // monitor -> [{id, owner, origin}]
         this._cur = new Map();     // monitor -> current space id
+        // Monitor indices are not stable across hotplug (they are renumbered
+        // when a screen goes away or the primary changes), so every index is
+        // also mapped to a stable key (connector + EDID). Spaces of a screen
+        // that is unplugged are kept here until it comes back.
+        this._monKeys = this._computeMonKeys();  // index -> stable key
+        this._detached = new Map();  // stable key -> {list, cur}
+        this._homes = new Map();     // Meta.Window -> space id on an unplugged screen
         this._tags = new Map();    // Meta.Window -> space id
         this._winfo = new Map();   // Meta.Window -> {ids, created, idle}
         this._indicators = new Map();  // monitor -> SpacesIndicator
@@ -415,6 +470,7 @@ export default class PerScreenWorkspaces extends Extension {
         this._nextId = 1;
         this._internal = 0;
         this._relayoutId = 0;
+        this._homesPruneId = 0;
         this._activeFixId = 0;
         this._uiId = 0;
         this._swipe = null;
@@ -426,7 +482,7 @@ export default class PerScreenWorkspaces extends Extension {
         const nReal = this._wsm.get_n_workspaces();
         const saved = this._settings.get_value('space-counts').deep_unpack();
         for (let m = 0; m < global.display.get_n_monitors(); m++) {
-            const count = saved[this._monKey(m)] ?? saved[String(m)] ?? nReal;
+            const count = this._savedCount(saved, m) ?? nReal;
             this._ensureMonitor(m, count, active);
         }
         for (const w of this._allWindows()) {
@@ -440,6 +496,7 @@ export default class PerScreenWorkspaces extends Extension {
         this._oldDynamic = this._mutter.get_boolean('dynamic-workspaces');
         this._oldOnlyPrimary = this._mutter.get_boolean('workspaces-only-on-primary');
         this._oldNum = this._wmPrefs.get_int('num-workspaces');
+        this._prefsApplied = true;  // from here on, disable() must restore them
         this._mutter.set_boolean('dynamic-workspaces', false);
         this._mutter.set_boolean('workspaces-only-on-primary', false);
         this._wmPrefs.set_int('num-workspaces', 2);
@@ -456,6 +513,7 @@ export default class PerScreenWorkspaces extends Extension {
             [this._settings, this._settings.connect('changed::panel-on-all-monitors', guard('build-ui', () => this._buildUi()))],
         ];
 
+        this._keybindingsInstalled = true;
         for (const [name, dir] of Object.entries(SWITCH_BINDINGS))
             Main.wm.setCustomKeybindingHandler(name, KEY_MODES, guard(name, () => this._switchRelative(dir)));
         for (const [name, dir] of Object.entries(MOVE_BINDINGS))
@@ -474,6 +532,7 @@ export default class PerScreenWorkspaces extends Extension {
         }));
 
         this._installPatches();
+        this._hideThumbnails();
         this._relayout();
         this._buildUi();
 
@@ -485,50 +544,85 @@ export default class PerScreenWorkspaces extends Extension {
             `onlyPrimary=${this._oldOnlyPrimary} num=${this._oldNum}`);
     }
 
+    // Also used to roll back a partially failed enable(): every step only
+    // undoes what was actually set up.
     _disable() {
-        this._settings.disconnect(this._debugId);
-        for (const id of [this._relayoutId, this._activeFixId, this._uiId, this._scrollLock])
+        if (this._settings && this._debugId)
+            this._settings.disconnect(this._debugId);
+        this._debugId = 0;
+        for (const id of [this._relayoutId, this._activeFixId, this._uiId, this._scrollLock, this._homesPruneId])
             if (id)
                 GLib.source_remove(id);
-        this._relayoutId = this._activeFixId = this._uiId = this._scrollLock = 0;
+        this._relayoutId = this._activeFixId = this._uiId = this._scrollLock = this._homesPruneId = 0;
 
         this._destroyUi();
 
-        for (const [obj, id] of this._signals)
+        for (const [obj, id] of this._signals ?? [])
             obj.disconnect(id);
         this._signals = [];
-        for (const w of [...this._winfo.keys()])
+        for (const w of [...(this._winfo?.keys() ?? [])])
             this._untrack(w);
 
         this._removePatches();
+        this._restoreThumbnails();
 
-        Main.wm.removeKeybinding('add-space');
-        Main.wm.removeKeybinding('remove-space');
-        const native = Main.wm._showWorkspaceSwitcher.bind(Main.wm);
-        for (const name of [...Object.keys(SWITCH_BINDINGS), ...Object.keys(MOVE_BINDINGS)])
-            Main.wm.setCustomKeybindingHandler(name, KEY_MODES, native);
-        for (const i of INDEX_BINDINGS)
-            Main.wm.setCustomKeybindingHandler(`switch-to-workspace-${i}`, KEY_MODES, native);
-
-        // Give every window back a real workspace = index of its space.
-        const num = Math.max(2, this._oldNum);
-        const time = global.get_current_time();
-        while (this._wsm.get_n_workspaces() < num)
-            this._wsm.append_new_workspace(false, time);
-        for (const [w, id] of this._tags) {
-            const normals = (this._spaces.get(w.get_monitor()) ?? []).filter(s => !s.owner);
-            const idx = Math.max(0, normals.findIndex(s => s.id === id));
-            w.change_workspace_by_index(Math.min(idx, num - 1), false);
+        if (this._keybindingsInstalled) {
+            Main.wm.removeKeybinding('add-space');
+            Main.wm.removeKeybinding('remove-space');
+            const native = Main.wm._showWorkspaceSwitcher.bind(Main.wm);
+            for (const name of [...Object.keys(SWITCH_BINDINGS), ...Object.keys(MOVE_BINDINGS)])
+                Main.wm.setCustomKeybindingHandler(name, KEY_MODES, native);
+            for (const i of INDEX_BINDINGS)
+                Main.wm.setCustomKeybindingHandler(`switch-to-workspace-${i}`, KEY_MODES, native);
+            this._keybindingsInstalled = false;
         }
-        this._wsm.get_workspace_by_index(0)?.activate(time);
 
-        this._wmPrefs.set_int('num-workspaces', this._oldNum);
-        this._mutter.set_boolean('dynamic-workspaces', this._oldDynamic);
-        this._mutter.set_boolean('workspaces-only-on-primary', this._oldOnlyPrimary);
+        if (this._prefsApplied) {
+            this._restoreRealWorkspaces();
+            this._wmPrefs.set_int('num-workspaces', this._oldNum);
+            this._mutter.set_boolean('dynamic-workspaces', this._oldDynamic);
+            this._mutter.set_boolean('workspaces-only-on-primary', this._oldOnlyPrimary);
+            this._prefsApplied = false;
+        }
 
         this._settings = this._mutter = this._wmPrefs = this._wsm = null;
         this._spaces = this._cur = this._tags = this._winfo = this._indicators = null;
+        this._detached = this._homes = this._monKeys = null;
         this._swipe = null;
+    }
+
+    // Give every window back a real workspace = index of its space on its
+    // monitor, and show the real workspace matching the primary monitor's
+    // current space, so nothing is lost when the extension is turned off.
+    _restoreRealWorkspaces() {
+        const normalsOf = m => (this._spaces.get(m) ?? []).filter(s => !s.owner);
+        let maxNormals = 1;
+        for (const m of this._spaces.keys())
+            maxNormals = Math.max(maxNormals, normalsOf(m).length);
+        // Dynamic mode: create as many workspaces as needed (Mutter trims
+        // empty ones itself). Static mode: the user's own count.
+        const num = this._oldDynamic ? Math.max(2, maxNormals) : Math.max(1, this._oldNum);
+        const time = global.get_current_time();
+        while (this._wsm.get_n_workspaces() < num)
+            this._wsm.append_new_workspace(false, time);
+
+        const realIndex = (m, id) => {
+            const normals = normalsOf(m);
+            let s = normals.find(x => x.id === id);
+            if (!s) {
+                // Window in a maximized/fullscreen space: use its origin.
+                const owned = (this._spaces.get(m) ?? []).find(x => x.id === id);
+                s = owned ? this._normalFor(this._spaces.get(m), owned) : null;
+            }
+            return Math.min(Math.max(0, normals.indexOf(s)), num - 1);
+        };
+        for (const [w, id] of this._tags) {
+            if (this._eligible(w))
+                w.change_workspace_by_index(realIndex(w.get_monitor(), id), false);
+        }
+        const primary = Main.layoutManager.primaryIndex;
+        const target = primary >= 0 ? realIndex(primary, this._cur.get(primary)) : 0;
+        this._wsm.get_workspace_by_index(target)?.activate(time);
     }
 
     // ---- patches ---------------------------------------------------------
@@ -537,18 +631,63 @@ export default class PerScreenWorkspaces extends Extension {
         const self = this;
         const WsProto = Meta.Workspace.prototype;
         const WinProto = Meta.Window.prototype;
+        const AppProto = Shell.App.prototype;
         this._orig = {
             wsActivate: WsProto.activate,
             wsActivateWithFocus: WsProto.activate_with_focus,
             winActivate: WinProto.activate,
             winActivateWithWs: WinProto.activate_with_workspace,
+            appActivate: AppProto.activate,
+            appActivateFull: AppProto.activate_full,
+            appActivateWindow: AppProto.activate_window,
+            wvUpdateVisibility: WorkspacesView.prototype._updateVisibility,
+        };
+
+        // Overview: GNOME always shows the neighbours of the active workspace
+        // at the screen edge. Here the only neighbour is the "parking"
+        // workspace (hidden windows): showing it invites clicks and drops
+        // that cannot work. Keep only the active (stage) workspace visible.
+        if (typeof this._orig.wvUpdateVisibility === 'function') {
+            WorkspacesView.prototype._updateVisibility = function () {
+                self._orig.wvUpdateVisibility.call(this);
+                try {
+                    const active = global.workspace_manager.get_active_workspace_index();
+                    this._workspaces.forEach((ws, i) => {
+                        if (i !== active)
+                            ws.hide();
+                    });
+                } catch (e) {
+                    log?.error('overview-hide-parking', e);
+                }
+            };
+        }
+
+        // Dash / app grid / Alt-Tab (app mode) / notifications call
+        // Shell.App.activate*(). Those run in C (shell_app_activate_window)
+        // and call meta_workspace_activate_with_focus() directly, which the
+        // JS patches below never see: the GLOBAL workspace would flip to
+        // "parking" on every monitor before we could fix it up. So reveal
+        // the window the C code is about to pick, on its own monitor only,
+        // before handing over: it is then on the stage and C just focuses it.
+        AppProto.activate = function () {
+            self._prepareAppActivation(this, null, 'App.activate');
+            return self._orig.appActivate.call(this);
+        };
+        AppProto.activate_full = function (workspace, timestamp) {
+            self._prepareAppActivation(this, null, 'App.activate_full');
+            return self._orig.appActivateFull.call(this, workspace, timestamp);
+        };
+        AppProto.activate_window = function (window, timestamp) {
+            self._prepareAppActivation(this, window, 'App.activate_window');
+            return self._orig.appActivateWindow.call(this, window, timestamp);
         };
 
         // Alt-Tab / dash / overview / notifications activating a parked
         // window: bring its space forward on ITS monitor only.
         WsProto.activate_with_focus = function (win, time) {
-            if (this.index() !== STAGE && win && self._tags.has(win)) {
-                self._safeReveal(win, 'Workspace.activate_with_focus');
+            const root = self._rootOf(win);
+            if (this.index() !== STAGE && root && self._tags.has(root)) {
+                self._safeReveal(root, 'Workspace.activate_with_focus');
                 return self._orig.winActivate.call(win, time);
             }
             return self._orig.wsActivateWithFocus.call(this, win, time);
@@ -558,14 +697,20 @@ export default class PerScreenWorkspaces extends Extension {
                 return undefined;
             return self._orig.wsActivate.call(this, time);
         };
+        // Dialogs (transients) are not tracked themselves: reveal the space
+        // of the top-level window they belong to, so activating a dialog of
+        // a parked window switches that window's monitor instead of Mutter
+        // pulling the window onto the current space.
         WinProto.activate = function (time) {
-            if (self._tags.has(this) && this.get_workspace()?.index() !== STAGE)
-                self._safeReveal(this, 'Window.activate');
+            const root = self._rootOf(this);
+            if (self._tags.has(root) && root.get_workspace()?.index() !== STAGE)
+                self._safeReveal(root, 'Window.activate');
             return self._orig.winActivate.call(this, time);
         };
         WinProto.activate_with_workspace = function (time, ws) {
-            if (self._tags.has(this) && this.get_workspace()?.index() !== STAGE) {
-                self._safeReveal(this, 'Window.activate_with_workspace');
+            const root = self._rootOf(this);
+            if (self._tags.has(root) && root.get_workspace()?.index() !== STAGE) {
+                self._safeReveal(root, 'Window.activate_with_workspace');
                 return self._orig.winActivate.call(this, time);
             }
             return self._orig.winActivateWithWs.call(this, time, ws);
@@ -593,15 +738,54 @@ export default class PerScreenWorkspaces extends Extension {
     }
 
     _removePatches() {
+        if (!this._orig)
+            return;
         const WsProto = Meta.Workspace.prototype;
         const WinProto = Meta.Window.prototype;
+        const AppProto = Shell.App.prototype;
         WsProto.activate = this._orig.wsActivate;
         WsProto.activate_with_focus = this._orig.wsActivateWithFocus;
         WinProto.activate = this._orig.winActivate;
         WinProto.activate_with_workspace = this._orig.winActivateWithWs;
-        delete this._tracker.emit;
-        delete this._anim.animateSwitch;
+        if (this._orig.wvUpdateVisibility)
+            WorkspacesView.prototype._updateVisibility = this._orig.wvUpdateVisibility;
+        AppProto.activate = this._orig.appActivate;
+        AppProto.activate_full = this._orig.appActivateFull;
+        AppProto.activate_window = this._orig.appActivateWindow;
+        if (this._tracker)
+            delete this._tracker.emit;
+        if (this._anim)
+            delete this._anim.animateSwitch;
         this._tracker = this._anim = this._orig = null;
+    }
+
+    // Top-level ancestor of a (possibly transient) window.
+    _rootOf(w) {
+        let depth = 0;
+        while (w?.get_transient_for() && depth++ < 16)
+            w = w.get_transient_for();
+        return w;
+    }
+
+    // Mirror shell_app_activate_window()'s choice of window (GNOME 46–51):
+    // the given one, else the first of get_windows() (sorted: on the active
+    // workspace, then visible, then most recent). If it is parked, bring its
+    // space forward on ITS monitor; every other monitor stays as it is.
+    _prepareAppActivation(app, window, where) {
+        try {
+            if (app.get_state() !== Shell.AppState.RUNNING)
+                return;
+            const windows = app.get_windows();
+            const target = window ?? windows[0];
+            if (!target || !windows.includes(target))
+                return;
+            // Transients follow their parent (Mutter moves them together).
+            const w = this._rootOf(target);
+            if (this._tags.has(w) && w.get_workspace()?.index() !== STAGE)
+                this._safeReveal(w, where);
+        } catch (e) {
+            log?.error(`prepare activation via ${where}`, e);
+        }
     }
 
     // ---- top bars ------------------------------------------------------------
@@ -609,26 +793,38 @@ export default class PerScreenWorkspaces extends Extension {
     _buildUi() {
         this._destroyUi();
         const primary = Main.layoutManager.primaryIndex;
+        const onBar = [];   // screens whose spaces live in the primary top bar
         for (let m = 0; m < global.display.get_n_monitors(); m++) {
-            if (m === primary) {
-                const ind = new SpacesIndicator(this, m);
-                this._primaryButton = new PrimaryButton(ind);
-                this._primaryButton.connect('scroll-event', guard('panel-scroll', (_a, e) => this._onScroll(m, e), Clutter.EVENT_STOP));
-                Main.panel.addToStatusArea(this.uuid, this._primaryButton, 0, 'left');
-                this._indicators.set(m, ind);
-            } else if (this._settings.get_boolean('panel-on-all-monitors')) {
+            if (m === primary || !this._settings.get_boolean('panel-on-all-monitors')) {
+                onBar.push(m);
+            } else {
                 const panel = new SecondaryPanel(this, m);
                 Main.layoutManager.addChrome(panel, {affectsStruts: true, trackFullscreen: true});
                 this._panels.push(panel);
                 this._indicators.set(m, panel.indicator);
             }
         }
+        if (!onBar.length)
+            return;
+        onBar.sort((a, b) => global.display.get_monitor_geometry(a).x -
+            global.display.get_monitor_geometry(b).x);
+        const inds = onBar.map(m => {
+            const ind = new SpacesIndicator(this, m);
+            this._indicators.set(m, ind);
+            return ind;
+        });
+        this._primaryButton = new PrimaryButton(inds);
+        if (onBar.length === 1) {
+            this._primaryButton.connect('scroll-event',
+                guard('panel-scroll', (_a, e) => this._onScroll(onBar[0], e), Clutter.EVENT_STOP));
+        }
+        Main.panel.addToStatusArea(this.uuid, this._primaryButton, 0, 'left');
     }
 
     _destroyUi() {
         this._primaryButton?.destroy();
         this._primaryButton = null;
-        for (const p of this._panels) {
+        for (const p of this._panels ?? []) {
             Main.layoutManager.removeChrome(p);
             p.destroy();
         }
@@ -685,18 +881,58 @@ export default class PerScreenWorkspaces extends Extension {
 
     _onMonitorsChanged() {
         const n = global.display.get_n_monitors();
-        log.info(`monitors changed: ${n} monitor(s), primary ${Main.layoutManager.primaryIndex}`);
-        for (const m of [...this._spaces.keys()]) {
-            if (m >= n) {
-                this._spaces.delete(m);
-                this._cur.delete(m);
-            }
+        const oldKeys = this._monKeys;
+        const newKeys = this._computeMonKeys();
+
+        // Re-key every space list by stable screen id, then hand each one to
+        // the new index of its screen. Lists of screens that went away are
+        // parked in _detached (without their full-screen spaces, whose
+        // owners Mutter moves to another screen) until the screen returns.
+        const byKey = new Map(this._detached);
+        for (const [m, list] of this._spaces)
+            byKey.set(oldKeys[m] ?? `index:${m}`, {list, cur: this._cur.get(m)});
+        this._spaces = new Map();
+        this._cur = new Map();
+        this._detached = new Map();
+        newKeys.forEach((key, m) => {
+            const e = byKey.get(key);
+            if (!e)
+                return;
+            byKey.delete(key);
+            this._spaces.set(m, e.list);
+            this._cur.set(m, e.list.some(s => s.id === e.cur) ? e.cur : e.list[0].id);
+        });
+        for (const [key, e] of byKey) {
+            const cur = e.list.find(s => s.id === e.cur);
+            const list = e.list.filter(s => !s.owner);
+            if (!list.length)
+                continue;
+            const curNormal = cur && !cur.owner ? cur : (cur ? this._normalFor(e.list, cur) : list[0]);
+            this._detached.set(key, {list, cur: curNormal?.id ?? list[0].id});
         }
+        this._monKeys = newKeys;
+        log.info(`monitors changed: ${n} monitor(s), primary ${Main.layoutManager.primaryIndex}, ` +
+            `screens [${newKeys.join(', ')}], detached ${this._detached.size}`);
+
         const saved = this._settings.get_value('space-counts').deep_unpack();
         for (let m = 0; m < n; m++)
-            this._ensureMonitor(m, saved[this._monKey(m)] ?? saved[String(m)]);
+            this._ensureMonitor(m, this._savedCount(saved, m));
         this._relayout();
         this._buildUi();
+
+        // Mutter moves windows back to a returning screen shortly after
+        // monitors-changed; give it a moment, then drop stale homes.
+        if (this._homesPruneId)
+            GLib.source_remove(this._homesPruneId);
+        this._homesPruneId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+            this._homesPruneId = 0;
+            try {
+                this._pruneHomes();
+            } catch (e) {
+                log.error('prune-homes', e);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // ---- window tracking -------------------------------------------------
@@ -729,6 +965,7 @@ export default class PerScreenWorkspaces extends Extension {
             w.connect('unmanaged', guard('unmanaged', () => {
                 this._untrack(w);
                 this._tags.delete(w);
+                this._homes.delete(w);
                 this._queueRelayout();
             })),
         ];
@@ -776,11 +1013,47 @@ export default class PerScreenWorkspaces extends Extension {
         return this._spaces.get(m);
     }
 
-    // Stable screen id: geometry (e.g. "1920x1080+0+0"), not the index,
-    // which changes when the primary monitor changes.
-    _monKey(m) {
+    // Geometry id (e.g. "1920x1080+0+0"): the key format of versions <= 3,
+    // still read so saved space counts carry over.
+    _geoKey(m) {
         const g = global.display.get_monitor_geometry(m);
         return `${g.width}x${g.height}+${g.x}+${g.y}`;
+    }
+
+    // Stable screen id for monitor index m: connector + EDID when the monitor
+    // manager exposes it, geometry otherwise.
+    _monKey(m) {
+        return this._monKeys?.[m] ?? this._geoKey(m);
+    }
+
+    _computeMonKeys() {
+        const n = global.display.get_n_monitors();
+        const keys = new Array(n).fill(null);
+        const mm = global.backend?.get_monitor_manager?.();
+        try {
+            for (const mon of mm?.get_monitors?.() ?? []) {
+                if (!mon.is_active())
+                    continue;
+                const connector = mon.get_connector();
+                const idx = mm.get_monitor_for_connector(connector);
+                // Mirrored screens share one index: keep the first one.
+                if (idx < 0 || idx >= n || keys[idx])
+                    continue;
+                const edid = [mon.get_vendor(), mon.get_product(), mon.get_serial()]
+                    .map(x => x ?? '').join(':');
+                keys[idx] = `${connector}|${edid}`;
+            }
+        } catch (e) {
+            // Not fatal: geometry keys below still work, only less stable.
+            log?.error('monitor keys (falling back to geometry)', e);
+        }
+        for (let m = 0; m < n; m++)
+            keys[m] ??= this._geoKey(m);
+        return keys;
+    }
+
+    _savedCount(saved, m) {
+        return saved[this._monKey(m)] ?? saved[this._geoKey(m)] ?? saved[String(m)];
     }
 
     _saveCounts() {
@@ -834,7 +1107,7 @@ export default class PerScreenWorkspaces extends Extension {
             if (w.is_fullscreen())
                 w.unmake_fullscreen();
             if (isMaximized(w))
-                w.unmaximize(Meta.MaximizeFlags.BOTH);
+                unmaximizeBoth(w);
             return;
         }
         const normals = list.filter(x => !x.owner);
@@ -984,6 +1257,7 @@ export default class PerScreenWorkspaces extends Extension {
 
     _relayout() {
         const time = global.get_current_time();
+        const pendingMax = [];
         this._internal++;
         try {
             while (this._wsm.get_n_workspaces() < 2)
@@ -991,12 +1265,21 @@ export default class PerScreenWorkspaces extends Extension {
 
             this._cleanupSpaces();
 
-            var pendingMax = [];
             for (const w of this._allWindows()) {
                 const m = w.get_monitor();
                 const list = this._ensureMonitor(m);
                 let tag = this._tags.get(w);
+                // Back on the screen it was pushed off by an unplug: return
+                // to the space it had there.
+                const home = this._homes.get(w);
+                if (home !== undefined && list.some(s => s.id === home)) {
+                    tag = home;
+                    this._tags.set(w, tag);
+                    this._homes.delete(w);
+                }
                 if (tag === undefined || !list.some(s => s.id === tag)) {
+                    if (tag !== undefined && this._isDetachedSpace(tag))
+                        this._homes.set(w, tag);
                     tag = this._cur.get(m);
                     this._tags.set(w, tag);
                 }
@@ -1027,8 +1310,27 @@ export default class PerScreenWorkspaces extends Extension {
         this._updateUi();
         // Maximized windows sharing a space (opened maximized, present at
         // startup, moved here...) get their own space.
-        for (const w of pendingMax ?? [])
+        for (const w of pendingMax)
             this._queueMaxCheck(w);
+    }
+
+    _isDetachedSpace(id) {
+        for (const e of this._detached.values()) {
+            if (e.list.some(s => s.id === id))
+                return true;
+        }
+        return false;
+    }
+
+    // Forget "home" spaces that are neither on an unplugged screen anymore
+    // nor were restored (the screen came back but Mutter did not move the
+    // window there): otherwise a later manual move to that screen would
+    // drop the window onto a hidden space.
+    _pruneHomes() {
+        for (const [w, id] of [...this._homes]) {
+            if (!this._isDetachedSpace(id))
+                this._homes.delete(w);
+        }
     }
 
     // Normal (non-owned) space to use instead of owned space `sp`.
@@ -1048,7 +1350,7 @@ export default class PerScreenWorkspaces extends Extension {
         this._activeFixId = GLib.idle_add(GLib.PRIORITY_HIGH, () => {
             this._activeFixId = 0;
             try {
-                const w = global.display.focus_window;
+                const w = this._rootOf(global.display.focus_window);
                 log.info(`real workspace switched from outside, focus "${w?.get_title() ?? '-'}" — fixing up`);
                 if (w && this._tags.has(w))
                     this._reveal(w);
@@ -1122,6 +1424,68 @@ export default class PerScreenWorkspaces extends Extension {
         this._relayout();
         this._orig.winActivate.call(w, global.get_current_time());
         this._fadeIn(m, FADE_MS, w);
+    }
+
+    // ---- overview integration ----------------------------------------------
+
+    // The overview's workspace strip shows the two REAL workspaces (stage and
+    // parking), which mean nothing to the user: clicking "parking" is refused
+    // and windows dropped there are put straight back. Hide it; spaces are
+    // switched with the top-bar indicators / shortcuts, and windows are moved
+    // by dropping them on an indicator.
+    _hideThumbnails() {
+        const tb = Main.overview?._overview?._controls?._thumbnailsBox;
+        if (!tb || typeof tb._updateShouldShow !== 'function') {
+            log.info('overview thumbnails box not found; left untouched');
+            return;
+        }
+        this._thumbs = tb;
+        tb._updateShouldShow = function () {
+            if (!this._shouldShow)
+                return;
+            this._shouldShow = false;
+            this.notify('should-show');
+        };
+        tb._updateShouldShow();
+        log.info('overview: workspace thumbnails hidden');
+    }
+
+    _restoreThumbnails() {
+        const tb = this._thumbs;
+        this._thumbs = null;
+        if (!tb)
+            return;
+        delete tb._updateShouldShow;   // back to the class implementation
+        tb._updateShouldShow();
+    }
+
+    _dragWindow(source) {
+        const w = source?.metaWindow;
+        return w && this._tags?.has(w) ? w : null;
+    }
+
+    _canDropOnSpace(source, s) {
+        const w = this._dragWindow(source);
+        return !!w && !s.owner && !this._spaceOwnedBy(w)[1];
+    }
+
+    // Move a dragged window to space `s` of monitor `m` (possibly another
+    // screen). The current space of every monitor stays as it is.
+    _dropOnSpace(source, m, s) {
+        const w = this._dragWindow(source);
+        if (!w || !this._canDropOnSpace(source, s))
+            return false;
+        log.debug(`drop "${w.get_title()}" on monitor ${m} space ${s.id}`);
+        if (w.get_monitor() === m) {
+            this._tags.set(w, s.id);
+            this._relayout();
+        } else {
+            // The monitor change is asynchronous; _relayout() applies the
+            // pending space once the window has entered the new monitor.
+            this._homes.set(w, s.id);
+            w.move_to_monitor(m);
+        }
+        return true;
     }
 
     _focusTop(m) {
