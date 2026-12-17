@@ -42,25 +42,26 @@ GNOME Shell 46–51 (Mutter 49+ removed `Meta.Window.get_maximized()`; a feature
 
 ## Install
 
-From the release zip (recommended):
+Clone this fork straight into the extensions folder, compile the schema, then log out and back in (required on Wayland):
 
 ```sh
-gnome-extensions install --force per-screen-workspaces@odin.shell-extension.zip
-# Wayland: log out and back in, then:
-gnome-extensions enable per-screen-workspaces@odin
-```
-
-From source (this folder):
-
-```sh
-mkdir -p ~/.local/share/gnome-shell/extensions
-cp -r . ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin
+git clone https://github.com/Omer-KISAKOL/per-screen-workspaces.git \
+  ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin
 glib-compile-schemas ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas
 # log out and back in, then:
 gnome-extensions enable per-screen-workspaces@odin
 ```
 
+`glib-compile-schemas` comes from `glib2-devel` (Fedora) or `libglib2.0-dev-bin` (Ubuntu/Debian).
+If you installed the original version from extensions.gnome.org, remove it first: `gnome-extensions uninstall per-screen-workspaces@odin`.
+
+Check it loaded: `gnome-extensions info per-screen-workspaces@odin` should show `State: ACTIVE`.
+
+Update later: `git -C ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin pull`, then log out and back in.
+
 Uninstall: `gnome-extensions disable per-screen-workspaces@odin && gnome-extensions uninstall per-screen-workspaces@odin`
+
+More details (shortcuts, settings, troubleshooting): [INSTALL.md](INSTALL.md) (Turkish).
 
 ## License
 

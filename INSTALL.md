@@ -4,7 +4,18 @@ Her monitörün kendi çalışma alanlarına sahip olduğu, macOS Spaces benzeri
 Orijinal proje: https://github.com/slim8/per-screen-workspaces (GPL-2.0-or-later).
 Bu kopya GNOME 49–51 (Fedora 45 / GNOME 51.2) için uyumlu hâle getirilmiş ve geliştirilmiştir.
 
-## 1. Kurulum (zip ile, önerilen)
+## 0. Kurulum (GitHub'dan, en kolayı)
+
+```bash
+git clone https://github.com/Omer-KISAKOL/per-screen-workspaces.git \
+  ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin
+glib-compile-schemas ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas
+```
+
+Oturumu kapatıp açın, sonra `gnome-extensions enable per-screen-workspaces@odin`.
+Güncellemek için: `git -C ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin pull`
+
+## 1. Kurulum (zip ile)
 
 `per-screen-workspaces@odin.shell-extension.zip` dosyasının olduğu klasörde:
 
