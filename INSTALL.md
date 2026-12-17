@@ -60,12 +60,12 @@ gnome-extensions enable per-screen-workspaces@odin
 |---|---|
 | `Ctrl+Alt+Sol/Sağ`, `Super+PgUp/PgDn`, 3 parmak kaydırma | İmlecin olduğu monitörde alan değiştir |
 | `Super+Shift+PgUp/PgDn` | Pencereyi komşu alana taşı |
-| Modifier + fare tekerleği (varsayılan kapalı) | İmlecin olduğu monitörde alan değiştir; ayar penceresinden veya `scroll-modifier` ile açılır |
+| `Super` + fare tekerleği (varsayılan kapalı) | İmlecin olduğu monitörde alan değiştir; ayar penceresinden veya `scroll-modifier` ile açılır |
 | `Ctrl+Alt+=` / `Ctrl+Alt+-` | İmlecin olduğu monitöre alan ekle / sil |
 
 ## 5. Ayarlar (isteğe bağlı)
 
-En kolayı: **Uzantılar (Extensions)** uygulaması → Per-Screen Workspaces → Ayarlar. Oradan fare tekerleği kısayolu, her monitörde üst bar, yeni monitördeki alan sayısı, maximize davranışı ve log açılıp kapatılabilir. (Eklenti ilk kurulumda oturum yeniden açılana kadar ayar penceresi görünmez.) Komut satırından:
+En kolayı: **Uzantılar (Extensions)** uygulaması → Per-Screen Workspaces → Ayarlar. Oradan fare tekerleği kısayolu ve yönü, her monitörde üst bar, yeni monitördeki alan sayısı, maximize davranışı ve log açılıp kapatılabilir. (Eklenti ilk kurulumda oturum yeniden açılana kadar ayar penceresi görünmez.) Komut satırından:
 
 ```bash
 S="gsettings --schemadir ~/.local/share/gnome-shell/extensions/per-screen-workspaces@odin/schemas set org.gnome.shell.extensions.per-screen-workspaces"
@@ -73,9 +73,11 @@ S="gsettings --schemadir ~/.local/share/gnome-shell/extensions/per-screen-worksp
 # İkincil monitördeki üst barı kapat (göstergeler ana monitörün barında birleşir)
 $S panel-on-all-monitors false
 
-# Fare tekerleği kısayolu: none (varsayılan, kapalı), super, ctrl-alt veya ctrl
-# Not: ctrl seçilirse tarayıcı/terminal zoom'u çalışmaz
+# Super + fare tekerleği ile alan değiştirme: 'super' (aç) veya 'none' (kapalı, varsayılan)
 $S scroll-modifier 'super'
+
+# Tekerlek yönünü ters çevir (varsayılan: aşağı = sonraki alan; üst bardaki göstergede de geçerli)
+$S scroll-reverse true
 
 # Detaylı log (~/.local/state/per-screen-workspaces/extension.log)
 $S debug-log true

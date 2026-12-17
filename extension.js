@@ -38,11 +38,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 // Windows that open maximized get their own space after this delay (µs).
 const NEW_WINDOW_GRACE = 400 * 1000;
 const SCROLL_COOLDOWN_MS = 180;
-const SCROLL_MODIFIERS = {
-    'super': Clutter.ModifierType.SUPER_MASK,
-    'ctrl-alt': Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK,
-    'ctrl': Clutter.ModifierType.CONTROL_MASK,
-};
+const SCROLL_MODIFIER = 'super';
 const DRAG_THRESHOLD = 6;  // px before a press on a space becomes a drag
 
 const STAGE = 0;
@@ -866,23 +862,16 @@ export default class PerScreenWorkspaces extends Extension {
         if (Main.modalCount > 0)
             return Clutter.EVENT_PROPAGATE;
 
+        // On GNOME 51 / Wayland Super is reported as MOD4_MASK (0x40), not
+        // SUPER_MASK. NumLock (MOD2), CapsLock and buttons are ignored, but
+        // any other modifier means the wheel belongs to the application.
+        const superBits = Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK |
+            Clutter.ModifierType.META_MASK;
+        const others = Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK |
+            Clutter.ModifierType.SHIFT_MASK;
         const state = event.get_state();
-        // Normalise: on GNOME 51 / Wayland Super is reported as MOD4_MASK
-        // (0x40), not SUPER_MASK. NumLock (MOD2), CapsLock and buttons are
-        // ignored.
-        let got = 0;
-        if (state & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK | Clutter.ModifierType.META_MASK))
-            got |= Clutter.ModifierType.SUPER_MASK;
-        if (state & Clutter.ModifierType.CONTROL_MASK)
-            got |= Clutter.ModifierType.CONTROL_MASK;
-        if (state & Clutter.ModifierType.MOD1_MASK)
-            got |= Clutter.ModifierType.MOD1_MASK;
-        if (state & Clutter.ModifierType.SHIFT_MASK)
-            got |= Clutter.ModifierType.SHIFT_MASK;
-
-        const modifier = this._settings.get_string('scroll-modifier');
-        const want = SCROLL_MODIFIERS[modifier];
-        if (!want || got !== want)
+        if (this._settings.get_string('scroll-modifier') !== SCROLL_MODIFIER ||
+            !(state & superBits) || (state & others))
             return Clutter.EVENT_PROPAGATE;
 
         return this._onScroll(this._pointerMonitor(), event);
@@ -909,6 +898,8 @@ export default class PerScreenWorkspaces extends Extension {
             break;
         }
         }
+        if (dir !== 0 && this._settings.get_boolean('scroll-reverse'))
+            dir = -dir;
         if (dir === 0 || this._scrollLock)
             return Clutter.EVENT_STOP;
 

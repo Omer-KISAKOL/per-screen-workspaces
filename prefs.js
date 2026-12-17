@@ -8,8 +8,6 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 const SCROLL_CHOICES = [
     ['none', 'Off'],
     ['super', 'Super + mouse wheel'],
-    ['ctrl-alt', 'Ctrl + Alt + mouse wheel'],
-    ['ctrl', 'Ctrl + mouse wheel (breaks browser/terminal zoom)'],
 ];
 
 export default class PerScreenWorkspacesPrefs extends ExtensionPreferences {
@@ -27,7 +25,7 @@ export default class PerScreenWorkspacesPrefs extends ExtensionPreferences {
         // --- Mouse wheel -----------------------------------------------------
         const wheel = new Adw.PreferencesGroup({
             title: 'Mouse wheel',
-            description: 'Hold a modifier and scroll anywhere to switch spaces on the monitor under the pointer. A plain wheel is never touched.',
+            description: 'Hold Super and scroll anywhere to switch spaces on the monitor under the pointer. A plain wheel is never touched.',
         });
         page.add(wheel);
 
@@ -48,6 +46,13 @@ export default class PerScreenWorkspacesPrefs extends ExtensionPreferences {
         });
         settings.connect('changed::scroll-modifier', syncCombo);
         wheel.add(combo);
+
+        const reverse = new Adw.SwitchRow({
+            title: 'Reverse scroll direction',
+            subtitle: 'Default: wheel down goes to the next space. Also applies to scrolling over the top bar indicator.',
+        });
+        settings.bind('scroll-reverse', reverse, 'active', Gio.SettingsBindFlags.DEFAULT);
+        wheel.add(reverse);
 
         // --- Monitors --------------------------------------------------------
         const monitors = new Adw.PreferencesGroup({title: 'Monitors'});
