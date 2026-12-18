@@ -14,6 +14,10 @@
       <default>true</default>
       <summary>Maximized windows get their own space (fullscreen always does)</summary>
     </key>
+    <key name="windows-in-owned-spaces" type="b">
+      <default>true</default>
+      <summary>Other windows may stay in the space of a maximized/fullscreen window. When off (macOS style) they are moved to a normal space and the screen follows them</summary>
+    </key>
     <key name="panel-on-all-monitors" type="b">
       <default>true</default>
       <summary>Show a top bar with spaces indicator and clock on every monitor</summary>

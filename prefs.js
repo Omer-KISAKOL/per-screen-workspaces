@@ -84,6 +84,13 @@ export default class PerScreenWorkspacesPrefs extends ExtensionPreferences {
         settings.bind('maximize-to-new-space', maximize, 'active', Gio.SettingsBindFlags.DEFAULT);
         windows.add(maximize);
 
+        const owned = new Adw.SwitchRow({
+            title: 'Other windows can stay in a maximized/fullscreen space',
+            subtitle: 'On: a window opened over a maximized app stays there. Off (macOS style): it is moved to a normal space and the screen follows it.',
+        });
+        settings.bind('windows-in-owned-spaces', owned, 'active', Gio.SettingsBindFlags.DEFAULT);
+        windows.add(owned);
+
         // --- Troubleshooting -------------------------------------------------
         const debug = new Adw.PreferencesGroup({title: 'Troubleshooting'});
         page.add(debug);

@@ -512,6 +512,7 @@ export default class PerScreenWorkspaces extends Extension {
             [this._wsm, this._wsm.connect('notify::n-workspaces', guard('n-workspaces', () => this._queueRelayout()))],
             [Main.layoutManager, Main.layoutManager.connect('monitors-changed', guard('monitors-changed', () => this._onMonitorsChanged()))],
             [this._settings, this._settings.connect('changed::panel-on-all-monitors', guard('build-ui', () => this._buildUi()))],
+            [this._settings, this._settings.connect('changed::windows-in-owned-spaces', guard('owned-spaces', () => this._queueRelayout()))],
             // 'captured-event' runs before GNOME's own Super+wheel handler
             // (which listens to 'scroll-event' and would switch the real
             // workspace), so we can take the event first.
@@ -1297,6 +1298,7 @@ export default class PerScreenWorkspaces extends Extension {
 
             this._cleanupSpaces();
 
+            const keepOut = !this._settings.get_boolean('windows-in-owned-spaces');
             for (const w of this._allWindows()) {
                 const m = w.get_monitor();
                 const list = this._ensureMonitor(m);
@@ -1315,11 +1317,15 @@ export default class PerScreenWorkspaces extends Extension {
                     tag = this._cur.get(m);
                     this._tags.set(w, tag);
                 }
-                // macOS rule: a maximized/fullscreen space holds only its owner.
-                // Any other window landing there goes to a normal space, and
-                // the screen follows it if it was the visible space.
+                // Optional macOS rule ('windows-in-owned-spaces' off): a
+                // maximized/fullscreen space holds only its owner. Any other
+                // window landing there goes to a normal space, and the screen
+                // follows it if it was the visible space. With the setting on
+                // (default) such windows stay where they are; if the owner
+                // later closes or is restored, _closeSpace() moves them to the
+                // space the owner came from.
                 const sp = list.find(x => x.id === tag);
-                if (sp?.owner && sp.owner !== w) {
+                if (keepOut && sp?.owner && sp.owner !== w) {
                     const dest = this._normalFor(list, sp);
                     log.info(`monitor ${m}: "${w.get_title()}" kept out of own space of "${sp.owner.get_title()}"`);
                     tag = dest.id;

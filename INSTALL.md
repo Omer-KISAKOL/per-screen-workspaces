@@ -106,6 +106,10 @@ $S scroll-modifier 'super'
 # Tekerlek yönünü ters çevir (varsayılan: aşağı = sonraki alan; üst bardaki göstergede de geçerli)
 $S scroll-reverse true
 
+# Maximize/tam ekran alanında başka pencere kalabilsin mi? true (varsayılan) = kalır,
+# false = macOS gibi: pencere normal alana atılır ve ekran peşinden gider
+$S windows-in-owned-spaces false
+
 # Detaylı log (~/.local/state/per-screen-workspaces/extension.log)
 $S debug-log true
 ```
